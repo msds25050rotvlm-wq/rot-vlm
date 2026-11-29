@@ -1,0 +1,9 @@
+torch>=2.3
+transformers>=4.57      # Qwen3-VL support
+accelerate
+datasets
+pillow
+numpy
+sentence-transformers   # all-MiniLM-L6-v2 embeddings for RoT
+scikit-learn
+matplotlib

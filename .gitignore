@@ -1,0 +1,17 @@
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+rot_onebyone/
+results/drive_copy/
+*.png.tmp
+.env
+# LaTeX build files
+docs/thesis_latex/*.aux
+docs/thesis_latex/*.log
+docs/thesis_latex/*.out
+docs/thesis_latex/*.toc
+docs/thesis_latex/*.bbl
+docs/thesis_latex/*.blg
+docs/thesis_latex/*.fls
+docs/thesis_latex/*.fdb_latexmk
+docs/thesis_latex/main.pdf
