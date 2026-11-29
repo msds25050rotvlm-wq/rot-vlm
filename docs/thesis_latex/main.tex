@@ -1,0 +1,651 @@
+\documentclass[a4paper, 12pt]{article}
+\usepackage{microtype}
+\emergencystretch=3em
+\usepackage[english]{babel}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{graphicx}
+\usepackage{fancyhdr}
+\usepackage{amsmath, amssymb}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{multirow}
+\usepackage{array}
+\usepackage{xcolor}
+\usepackage{enumitem}
+\usepackage{caption}
+\usepackage{float}
+\usepackage{tikz}
+\usetikzlibrary{positioning, arrows.meta, fit, backgrounds, calc}
+\usepackage[hidelinks]{hyperref}
+\usepackage[margin=1in]{geometry}
+
+\setlength{\headheight}{15pt}
+\pagestyle{fancy}
+\fancyhf{}
+\lhead{Department of CS, ITU}
+\rhead{\small Imaan Mufti (MSDS25050)}
+\cfoot{\thepage}
+\renewcommand{\headrulewidth}{0.5pt}
+\renewcommand{\footrulewidth}{0.5pt}
+
+\definecolor{rotblue}{HTML}{2A78D6}
+\definecolor{rotorange}{HTML}{EB6834}
+\definecolor{rotgray}{HTML}{8A8986}
+\newcommand{\think}{\texttt{<think>}}
+\newcommand{\tok}{\,\text{tok}}
+\captionsetup{font=small, labelfont=bf}
+\setlist{itemsep=2pt, topsep=4pt}
+
+\begin{document}
+
+% ------------------------------------------------------------------ title page (ITU template)
+\begin{titlepage}
+\begin{figure}
+   \begin{minipage}{0.48\textwidth}
+   \begin{flushleft}
+     \includegraphics[scale=0.5]{Images/ITULog.png}
+   \end{flushleft}
+   \end{minipage}\hfill
+\end{figure}
+\thispagestyle{fancy}
+\vspace{0.8in}
+\begin{center}
+\textsc{\large THESIS PROPOSAL (THESIS I)}
+
+\vspace{0.4in}
+\noindent\makebox[\linewidth]{\rule{\linewidth}{1.2pt}}
+\textsc{\textbf{\large Retrieval of Thought for Vision-Language Models:\\[2pt] Reusing a Model's Own Reasoning Across Questions About the Same Image}}
+\noindent\makebox[\linewidth]{\rule{\linewidth}{1.2pt}}
+
+\vspace{0.5in}
+\begin{minipage}{0.72\textwidth}
+    \begin{flushleft}
+        Student Name: Imaan Mufti \\
+        Student ID: MSDS25050\\
+        Program: MS Data Science\\
+        Semester: Fall 2026\\
+        \vspace{10pt}
+        Supervisor: Dr.\ Ali Murtaza (ITU)\\
+        External Supervisor: Dr.\ Ali Anwar\\
+        \vspace{14pt}
+    \end{flushleft}
+\end{minipage}
+
+\vspace{1.6in}
+\textbf{\large Department of Computer Science} \\
+\vspace{14pt}
+\textbf{\large Information Technology University (ITU)}
+
+\vspace{14pt}
+\today
+\end{center}
+\end{titlepage}
+
+\newpage
+\setcounter{page}{2}
+\tableofcontents
+\newpage
+
+% ==================================================================
+\section{Title, Field of Research and Summary}
+
+\noindent\textbf{Title:} Retrieval of Thought for Vision-Language Models: Reusing a Model's Own Reasoning Across Questions About the Same Image\\[4pt]
+\textbf{Research Area:} Multimodal AI; efficient reasoning in large reasoning models; retrieval-augmented and memory-augmented inference.\\[4pt]
+\textbf{Keywords:} vision-language models, chain-of-thought, test-time compute, reasoning reuse, thought graphs, Retrieval-of-Thought, thinking intervention.
+
+\subsection*{Abstract}
+Recent ``thinking'' vision-language models (VLMs) such as Qwen3-VL-Thinking write thousands of reasoning tokens before answering a question about an image. When several questions are asked about the same image, much of that reasoning is the same: the model reads the figure, identifies the relevant physical principle and derives the same intermediate facts again for every question. This thesis asks whether a VLM can \emph{reuse its own earlier reasoning} about an image to answer later questions about that image more cheaply, without losing accuracy. It extends Retrieval-of-Thought (RoT) \cite{ahmed2026rot}, which retrieves and recombines reasoning steps for text-only mathematics, to the multimodal, same-image setting, under the constraint that the memory consists only of the model's own verbatim reasoning, never a separately generated summary.
+
+Thesis~I delivers a proof of concept with three parts. (i) A deep single-image study on an MMMU physics diagram \cite{yue2024mmmu} with ten questions whose reasoning chains overlap, comparing several memory formats (raw traces, extracted findings, graph-structured memories) and two placements (in the prompt, or prefilled inside the model's \think{} block). (ii) A generalisation study on seven MMMU Physics images in which the model writes and answers its own warm-up questions and the original MMMU question serves as the test. (iii) A faithful re-implementation of RoT as the main baseline, adapted to images, with a step-by-step analysis of where it succeeds and fails.
+
+The initial results are consistent across the studies. Short notes made of the model's own earlier answers, placed in the prompt, recovered every answer the model got wrong on its own (28/28 correct versus 24/28 without memory over seven images; 6/6 versus 2/6 on the hardest single-image question) and reduced total token cost on harder questions by 16--45\%, but increased it on easy questions that the model already solves quickly. Inserting the same memory inside \think{} was unreliable in every variant tested, mirroring a pattern visible in the RoT paper's own results. Faithfully applied RoT underperformed the simple notes (22--23/28 correct). Its failures trace to three identifiable causes: memory copied from the model can contain mistakes that RoT's template injection then copies; general sentence embeddings cannot distinguish ``left'' from ``right'' and merge contradictory steps; and with only a few traces per image the thought graph cannot combine facts spread across traces. A direct test confirmed the last cause: retrieving from all traces raised accuracy on the failing orbit question from 0/8 to 5/8. Across all experiments, the factor that decides whether reuse helps is \emph{coverage}: memory saves computation when it contains what the model would otherwise reason about. Thesis~II will turn these findings into a validated method and dataset for multi-question visual reasoning.
+
+% ==================================================================
+\section{Introduction and Background}
+
+\subsection{Reasoning models and the cost of thinking}
+Chain-of-thought prompting \cite{wei2022cot} showed that large language models answer multi-step problems more accurately when they write out intermediate reasoning, and self-consistency \cite{wang2023selfconsistency} and tree search \cite{yao2023tot} trade more computation for further gains. Reinforcement-learned \emph{large reasoning models} such as DeepSeek-R1 \cite{deepseek2025r1} internalise this behaviour: before answering they produce a long reasoning trace, delimited by \think{} and \texttt{</think>} tags, that often runs to several thousand tokens. This test-time computation improves accuracy, but it is also the dominant cost of inference, because output tokens are generated one at a time and are typically priced several times higher than input tokens.
+
+A growing literature shows that much of this computation is redundant. Reasoning models ``overthink'' easy problems \cite{chen2024overthinking, aggarwal2025optimalthinkingbench}, repeatedly verify conclusions they have already reached, and emit filler such as ``Wait'' and ``Hmm''; suppressing such tokens alone shortens traces substantially \cite{wang2025nowait}. Approaches to efficiency include prompting for brevity \cite{xu2025chainofdraft}, controlling the thinking budget \cite{muennighoff2025s1}, skipping thinking altogether \cite{ma2025nothinking}, and training models with length penalties \cite{liu2025dler}.
+
+\subsection{Thinking vision-language models}
+The same pattern has reached vision-language models. Early multimodal chain-of-thought work generated rationales before answers \cite{zhang2024mmcot, lu2022scienceqa}; structured reasoning VLMs followed \cite{xu2024llavacot}; and current open models such as Qwen3-VL-Thinking \cite{bai2025qwen3vl}, Kimi-VL-Thinking \cite{kimi2025vl}, GLM-4.1V-Thinking \cite{glm2025v} and InternVL3.5 \cite{wang2025internvl35} expose an explicit thinking phase. For a diagram-based physics question, the trace typically (1) reads the figure, (2) identifies the relevant principle, (3) derives intermediate facts and (4) combines them into an answer.
+
+\subsection{Reusing reasoning: Retrieval-of-Thought}
+Retrieval-of-Thought (RoT) \cite{ahmed2026rot} proposes to cut reasoning cost by \emph{reusing} reasoning rather than regenerating it. RoT builds a \emph{thought graph} from a corpus of 3.34k reasoning templates drawn from ReasonFlux-V2 \cite{yang2025reasonflux}: every template step is a node; consecutive steps of a template are joined by sequential edges; and steps from different templates whose embeddings are similar are joined by semantic edges. Given a new problem, RoT selects a starting node by query similarity and walks the graph with a reward that balances relevance and logical flow, producing a short problem-specific template. The template is placed either in the prompt (RoT) or inside the model's \think{} block (RoT+TI, following Thinking Intervention \cite{wu2025thinkingintervention}). On mathematics benchmarks, RoT reports reductions of up to 40\% in output tokens, 82\% in latency and 59\% in cost while maintaining accuracy.
+
+\subsection{Motivation: many questions about one image}
+Many practical visual reasoning workloads ask several questions about the same image: a student works through a textbook figure part by part, an analyst interrogates one chart, a tutor system asks follow-up questions about one diagram. Each question is answered independently today, so the model re-reads the figure and re-derives the same facts every time. If the reasoning produced for the first questions could be reused for later ones, the cost of the whole session would drop. Unlike RoT's cross-problem setting, the same-image setting has an unusual property: the stored reasoning is about the \emph{very same picture}, so grounded facts such as ``the north pole is on the right'' transfer literally, and the main question becomes whether the reused content is \emph{usable} by the model, rather than whether a similar problem can be found.
+
+This thesis studies that setting. Following the direction set with the external supervisor, it (a) studies one image in depth before building any dataset, (b) measures how much reasoning is shared across many questions about one image, and (c) uses only the model's \emph{own} reasoning as memory, never a separately generated summary, because summaries written by a second model are already well explored in the literature \cite{yang2024bot, suzgun2025dynamic}.
+
+% ==================================================================
+\section{Literature Review}
+\label{sec:lit}
+
+This section synthesises the state of the art in six areas and identifies the gap this thesis occupies.
+
+\subsection{Reasoning reuse, thought templates and thought memory}
+Work on reusing reasoning has moved from retrieving \emph{exemplars}, to retrieving \emph{abstracted templates}, to retrieving \emph{steps or raw traces}. Analogical prompting asks a model to self-generate related solved examples before solving a problem \cite{yasunaga2024analogical}. Buffer of Thoughts distils solved problems into high-level thought templates held in a meta-buffer and retrieves one per new problem \cite{yang2024bot}. ReasonFlux scales this idea with a library of structured templates and hierarchical reinforcement learning over template trajectories \cite{yang2025reasonflux}. RoT \cite{ahmed2026rot} breaks templates into steps and recombines them through a thought graph. Concurrently, \emph{RAG over thinking traces} retrieves native reasoning traces of earlier problems and reports that traces, especially restructured ones, form a strong retrieval corpus \cite{arabzadeh2026rag}. Agent-style memories store reflections or strategies across episodes \cite{shinn2023reflexion, suzgun2025dynamic}, usually in summarised form.
+
+Two properties of this line of work matter here. First, almost all of it is \emph{cross-problem}: memory comes from other problems and is retrieved by similarity. Second, most methods store \emph{transformed} reasoning (abstracted templates, distilled strategies). This thesis inverts both: the memory comes from the \emph{same image}, and it is the model's \emph{own verbatim} reasoning, filtered but never rewritten. This design was also adopted by MemPalace \cite{mempalace}, an open-source conversational memory system built on the principle ``never summarise, return the original words'', which was examined during this work as a design reference.
+
+\subsection{Efficient reasoning and token reduction}
+Large reasoning models spend hundreds of tokens even on trivial queries \cite{chen2024overthinking, aggarwal2025optimalthinkingbench}. Prompt-level methods ask for concise drafts \cite{xu2025chainofdraft}; decoding-level methods force or suppress continuation tokens \cite{muennighoff2025s1, wang2025nowait}; NoThinking prefills a fabricated ``finished thinking'' block and skips reasoning \cite{ma2025nothinking}; and training-based methods such as DLER apply length penalties during reinforcement learning, reporting over 70\% shorter outputs at matched accuracy \cite{liu2025dler}. NoWait also reports that thinking VLMs are similarly verbose, with roughly half of their reasoning removable on visual benchmarks \cite{wang2025nowait}. At the systems level, prefix and KV caching reuse \emph{computation} for identical prefixes \cite{kwon2023vllm}. Reuse-based methods such as RoT and this thesis form a different family: they \emph{supply} reasoning content so that the model need not regenerate it, without training and for non-identical queries.
+
+\subsection{Reasoning in vision-language models}
+Multimodal reasoning has progressed from two-stage rationale generation \cite{zhang2024mmcot} and explanation-annotated science QA \cite{lu2022scienceqa}, through structured stage-wise reasoning \cite{xu2024llavacot}, to natively thinking VLMs trained with reinforcement learning \cite{bai2025qwen3vl, kimi2025vl, glm2025v, wang2025internvl35}. For this thesis the decisive practical property is whether a model exposes a thinking block that can be \emph{prefilled}: placing memory inside \think{}, as RoT+TI does, requires it. Qwen3-VL-Thinking, used here, follows the Qwen3 convention with explicit \think{} tags, which is why it was selected.
+
+\subsection{Memory and reuse in multimodal settings}
+Existing multimodal reuse work falls into four types, none of which matches the setting studied here. \emph{Cross-query reasoning caches}: Cache-of-Thought stores a large VLM's answers and retrieves them as in-context examples for a smaller VLM on similar queries \cite{wu2025cacheofthought}. \emph{Cross-problem template libraries}: AStar retrieves abstract ``thought cards'' for multimodal problems \cite{wu2025astar}. \emph{Within-question memory}: TRAM builds an auxiliary memory from the model's own trajectory during a single question \cite{liu2026tram}. \emph{Computation reuse}: prefix and KV caches reuse the encoded image across queries but not reasoning content \cite{kwon2023vllm}. To our knowledge, no prior work takes a thinking VLM's own verbatim reasoning about one question on an image, reuses it for a \emph{different} question about the \emph{same} image, and measures both accuracy and token cost while comparing prompt and \think{} placement.
+
+\subsection{Injected and prefilled thinking}
+Several studies examine how reasoning models treat text placed inside their thinking. Thinking Intervention inserts guidance tokens into the thinking stream and reports better instruction following than prompting \cite{wu2025thinkingintervention}. In contrast, reasoning models identify unhelpful thoughts well but often fail to recover when such thoughts are injected through \think{} prefill \cite{yang2025unhelpful}. Chain-of-thought text is also not always faithful to the computation behind it \cite{turpin2023unfaithful}. These works concern instructions or \emph{unhelpful} thoughts; this thesis contributes evidence about \emph{helpful}, even answer-containing, reasoning inserted into a VLM's \think{} block.
+
+\subsection{Spatial grounding and physics reasoning in VLMs}
+VLMs struggle with basic spatial relations and perception-heavy tasks \cite{kamath2023whatsup, fu2024blink}. In physics diagrams, errors arise both from misreading the figure and from misapplying principles. Our failure analysis found the latter: in failing runs the model read the figure correctly but inverted attraction and repulsion. A second, less discussed issue appears in the retrieval layer: general-purpose sentence embeddings \cite{reimers2019sbert, wang2020minilm} are largely insensitive to direction words and numbers, which matters when the reasoning being retrieved is about a specific figure.
+
+\subsection{Datasets with several questions per image}
+Table~\ref{tab:datasets} summarises candidate datasets. MMMU \cite{yue2024mmmu} and MMMU-Pro \cite{yue2024mmmupro} provide college-level diagram reasoning but roughly one question per image. ScienceQA \cite{lu2022scienceqa} includes explanations but is comparatively easy. CharXiv \cite{wang2024charxiv}, GQA \cite{hudson2019gqa} and CLEVR \cite{johnson2017clevr} offer many questions per image but shallow or synthetic reasoning. We-Math \cite{qiao2025wemath} decomposes problems into step-level sub-questions over shared knowledge concepts and is the closest structural match. No existing dataset combines many overlapping questions per image with deep, expert-level reasoning; this motivates the dataset planned for Thesis~II.
+
+\begin{table}[H]
+\centering\small
+\caption{Candidate datasets: several questions per image versus reasoning depth.}
+\label{tab:datasets}
+\begin{tabularx}{\textwidth}{@{}l c c X@{}}
+\toprule
+Dataset & Many Qs / image & Deep reasoning & Relevance \\
+\midrule
+MMMU / MMMU-Pro \cite{yue2024mmmu, yue2024mmmupro} & No & Yes & Source of all images used here \\
+ScienceQA \cite{lu2022scienceqa} & Mostly no & Shallow & Explanations usable as reference traces \\
+CharXiv \cite{wang2024charxiv} & Yes & Moderate & Closest real multi-question structure \\
+GQA \cite{hudson2019gqa}, CLEVR \cite{johnson2017clevr} & Yes & Compositional & Programs make step overlap measurable \\
+We-Math \cite{qiao2025wemath} & By decomposition & Moderate & Shared concepts across sub-questions \\
+MathVista \cite{lu2024mathvista} & No & Yes & Visual math benchmark \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Research gap}
+Prior reasoning-reuse methods retrieve cross-problem templates or traces for text-only models \cite{yang2024bot, yang2025reasonflux, ahmed2026rot, arabzadeh2026rag}, while multimodal reuse work caches another model's rationales \cite{wu2025cacheofthought}, retrieves abstract templates \cite{wu2025astar}, builds within-question memory \cite{liu2026tram} or reuses only computation \cite{kwon2023vllm}. No prior work studies whether a thinking VLM's \emph{own} reasoning about one question can be reused for \emph{other} questions about the \emph{same} image, how the benefit depends on the overlap between questions, where the reused reasoning should be placed, and whether RoT's thought-graph retrieval transfers to this setting. These questions define this thesis.
+
+% ==================================================================
+\section{Problem Statement and Related Work}
+\label{sec:problem}
+
+\subsection{Problem definition}
+Given an image $I$ and a sequence of questions about it, a thinking VLM answers each question independently and regenerates shared reasoning every time. The problem is to design a memory of the model's own earlier reasoning about $I$, a way to retrieve the relevant part of it for a new question, and a way to present it to the model, such that the total cost of answering the new question falls while accuracy is preserved or improved. The memory must consist of the model's verbatim reasoning (it may be filtered and selected, but not rewritten or summarised by another model).
+
+\subsection{Research questions}
+\begin{description}[leftmargin=1.2cm, style=nextline]
+\item[RQ1 (overlap)] How much reasoning is shared across different questions about the same image?
+\item[RQ2 (benefit)] Does reusing the model's own earlier reasoning reduce cost and preserve or improve accuracy on later questions about the same image? How does the benefit depend on what the memory covers?
+\item[RQ3 (form and placement)] Which memory format (raw trace, extracted findings, graph-structured memory) and which placement (prompt versus \think{}) work best?
+\item[RQ4 (baseline transfer)] Does Retrieval-of-Thought, applied faithfully, transfer to this multimodal same-image setting, and if not, why?
+\end{description}
+
+\subsection{Hypotheses}
+\begin{description}[leftmargin=1.2cm, style=nextline]
+\item[H1] Questions about one image share a large part of their reasoning chain.
+\item[H2] Reused reasoning reduces cost in proportion to how much of the new question's reasoning it covers.
+\item[H3] Following the RoT paper, memory placed inside \think{} reduces cost more than memory placed in the prompt.
+\item[H4] RoT's graph retrieval selects better memory than unstructured notes.
+\end{description}
+The results in Section~\ref{sec:results} support H1 and H2, contradict H3 for this model, and do not support H4 in the few-trace, same-image regime, for reasons that are analysed in detail.
+
+\subsection{Related work in relation to this problem}
+The closest works are RoT \cite{ahmed2026rot}, the parent method that this thesis extends and uses as the main baseline; RAG over thinking traces \cite{arabzadeh2026rag}, which shows that raw traces are useful retrieval material for text tasks; and Cache-of-Thought \cite{wu2025cacheofthought}, the closest multimodal reasoning cache. They differ from this work in being cross-problem, text-only or teacher-to-student respectively. The Thinking Intervention and unhelpful-thought studies \cite{wu2025thinkingintervention, yang2025unhelpful} are directly relevant to the placement question (RQ3).
+
+% ==================================================================
+\section{Proposed Methodology and Pipeline Architecture}
+\label{sec:method}
+
+\subsection{Overview}
+Figure~\ref{fig:pipeline} shows the pipeline. For each image, the model first reasons about some questions; its reasoning is turned into a memory; for a new question, a relevant part of the memory is retrieved and placed either in the prompt or inside \think{}; the model then answers, and accuracy and token cost are measured.
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[
+  node distance=0.55cm and 0.5cm,
+  box/.style={draw=rotgray, rounded corners=3pt, align=center, font=\footnotesize, minimum height=1.05cm, text width=2.55cm, fill=white},
+  stage/.style={font=\footnotesize\bfseries, text=rotblue},
+  arr/.style={-{Stealth[length=2.2mm]}, thick, color=rotgray}]
+\node[box, fill=gray!8] (img) {Image $I$\\ + target question $q^\ast$};
+\node[box, right=of img] (warm) {Warm-up questions $q_1..q_k$\\ (model-written or designed)};
+\node[box, right=of warm] (donor) {Model answers them:\\ reasoning traces $\tau_1..\tau_k$};
+\node[box, right=of donor] (mem) {Memory $\mathcal{M}_I$:\\ notes, findings,\\ thought graph};
+\node[box, below=1.1cm of mem] (ret) {Retrieval for $q^\ast$:\\ all notes, or\\ graph traversal};
+\node[box, left=of ret] (place) {Placement:\\ prompt, or prefill\\ inside \think{} (+ bridge)};
+\node[box, left=of place] (vlm) {VLM answers $q^\ast$};
+\node[box, left=of vlm, fill=gray!8] (eval) {Accuracy and\\ total tokens\\ vs.\ no memory};
+\draw[arr] (img) -- (warm); \draw[arr] (warm) -- (donor); \draw[arr] (donor) -- (mem);
+\draw[arr] (mem) -- (ret); \draw[arr] (ret) -- (place); \draw[arr] (place) -- (vlm); \draw[arr] (vlm) -- (eval);
+\draw[arr, dashed] (img.south) |- ($(vlm.north)+(0,0.35)$) -- (vlm.north);
+\node[stage, above=0.08cm of donor] {Stage 1: build memory};
+\node[stage, below=0.08cm of ret] {Stage 2: retrieve};
+\node[stage, below=0.08cm of place] {Stage 3: use};
+\end{tikzpicture}
+\caption{Pipeline. Stage 1 turns the model's own reasoning on earlier questions about an image into a memory. Stage 2 selects the part relevant to a new question. Stage 3 presents it to the model in the prompt or inside \think{}. The image and the target question always go to the model directly (dashed arrow).}
+\label{fig:pipeline}
+\end{figure}
+
+\subsection{Stage 1: building the per-image memory}
+\paragraph{Warm-up questions.} In the single-image study (Section~\ref{sec:setup-data}), ten questions with deliberately overlapping reasoning chains were designed. In the multi-image study, to avoid hand-designed overlap, the model itself writes three simpler questions about the image ``whose answers someone would need on the way'' to the target question, without being shown the answer.
+\paragraph{Donor traces.} The model answers each warm-up question; its thinking text (between \think{} and \texttt{</think>}) is the donor trace. Only the model's own text is stored.
+\paragraph{Memory representations.} Four forms were studied, all derived from the donor traces without rewriting:
+\begin{itemize}
+\item \textbf{Raw trace}: a donor's full thinking (2--9k tokens).
+\item \textbf{Short notes}: each warm-up question followed by the model's own final answer to it (150--350 tokens).
+\item \textbf{Extracted findings}: one verbatim sentence per reasoning step, selected by step patterns and a quality score that prefers short, unhedged sentences that name a direction (about 100--220 tokens). Sentences beginning with ``Wait'', containing questions to itself, or naming an option letter are discarded.
+\item \textbf{Graph-structured memory}: reasoning steps as nodes and relations between them as edges, described next.
+\end{itemize}
+
+\subsection{Stage 2: retrieval}
+\label{sec:method-rot}
+\paragraph{Notes.} The simplest retrieval gives the model all short notes for the image.
+\paragraph{Graph memories (exploratory).} Two graph variants were built on the single image. The first ordered the extracted steps by where each is first mentioned in the traces and gave the new question the matching step plus every step before it. The second added \emph{explanatory edges} from the model's own ``$X$, so $Y$'' sentences and retrieved by a backward breadth-first traversal from the step matching the question, following only edges that point to earlier steps.
+\paragraph{Retrieval-of-Thought, adapted (main baseline).} RoT was implemented as specified in the paper (Sections 4.1--4.4 and Appendix~C of \cite{ahmed2026rot}), with each donor trace playing the role of a template. Figure~\ref{fig:graph} illustrates the graph. Nodes are the steps of each template; sequential edges join consecutive steps; semantic edges join steps whose normalised embedding similarity exceeds $\tau=0.85$, in both directions; the start node and the walk follow the paper's reward and stopping rules (Section~\ref{sec:math}). Four adaptations were necessary and are reported explicitly:
+\begin{enumerate}[label=\Alph*.]
+\item \textbf{Templates from traces.} RoT's templates are clean, written step lists; raw thinking is not. Before a sentence becomes a step, sentences that talk to the model itself, doubt, hedge or restate the problem (``Yeah, that makes sense'', ``But that seems unlikely'', ``let me\ldots'') and incomplete set-up sentences (``Determine\ldots'', ``To find\ldots'') are deleted, and a sentence that repeats an earlier step of the same trace is dropped. Nothing is rewritten.
+\item \textbf{No metadata filtering.} RoT first filters candidate nodes by topic tags; with one image and one topic there is nothing to filter.
+\item \textbf{Rendering.} A node reached through a semantic edge is a near-copy of a step already in the template; it stays in the walk but is printed once.
+\item \textbf{Grounding check.} Sentence embeddings barely register direction words and numbers (Section~\ref{sec:res-rot}), so two steps count as the same step only if their embeddings agree \emph{and} they state the same directions, numbers and changes. This applies to de-duplication and to semantic edges.
+\end{enumerate}
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[
+  n/.style={circle, draw=rotgray, fill=white, minimum size=6.5mm, inner sep=0pt, font=\scriptsize},
+  w/.style={circle, draw=rotorange, fill=rotorange!15, very thick, minimum size=6.5mm, inner sep=0pt, font=\scriptsize},
+  seq/.style={-{Stealth[length=1.8mm]}, color=rotgray},
+  wseq/.style={-{Stealth[length=2mm]}, color=rotorange, very thick},
+  sem/.style={dashed, color=rotblue, thick}]
+\foreach \t/\y in {1/0, 2/-1.2, 3/-2.4} { \node[font=\footnotesize, anchor=east] at (-0.5,\y) {trace $\tau_\t$}; }
+\node[w] (a0) at (0,0) {1}; \node[w] (a1) at (1.3,0) {2}; \node[w] (a2) at (2.6,0) {3}; \node[n] (a3) at (3.9,0) {4};
+\node[n] (b0) at (0,-1.2) {1}; \node[n] (b1) at (1.3,-1.2) {2}; \node[w] (b2) at (2.6,-1.2) {3}; \node[w] (b3) at (3.9,-1.2) {4}; \node[w] (b4) at (5.2,-1.2) {5};
+\node[n] (c0) at (0,-2.4) {1}; \node[n] (c1) at (1.3,-2.4) {2}; \node[n] (c2) at (2.6,-2.4) {3};
+\draw[wseq] (a0)--(a1); \draw[wseq] (a1)--(a2); \draw[seq] (a2)--(a3);
+\draw[seq] (b0)--(b1); \draw[seq] (b1)--(b2); \draw[wseq] (b2)--(b3); \draw[wseq] (b3)--(b4);
+\draw[seq] (c0)--(c1); \draw[seq] (c1)--(c2);
+\draw[sem] (a2) -- (b2); \draw[sem] (b1) -- (c1); \draw[sem] (a0) -- (c0);
+\draw[-{Stealth[length=2mm]}, color=rotorange, very thick] (a2) to[bend left=10] (b2);
+\node[font=\scriptsize, align=left, anchor=west] at (6.0,0) {\textcolor{rotgray}{$\rightarrow$} sequential edge (weight 1)};
+\node[font=\scriptsize, align=left, anchor=west] at (6.0,-0.6) {\textcolor{rotblue}{- - -} semantic edge, $\widetilde{\mathrm{sim}}\ge\tau$\\ \quad and same grounding key};
+\node[font=\scriptsize, align=left, anchor=west] at (6.0,-1.5) {\textcolor{rotorange}{$\bullet$} retrieved walk: start, follow};
+\node[font=\scriptsize, align=left, anchor=west] at (6.0,-1.9) {\quad sequence, hop via semantic edge};
+\end{tikzpicture}
+\caption{RoT thought graph for one image, built from three donor traces. The walk starts at a relevant early step, follows sequential edges (bonus $R_F=1$) and may hop into another trace through a semantic edge when the destination is relevant to the question. In practice, with three traces per image, semantic edges were sparse and no walk hopped between traces.}
+\label{fig:graph}
+\end{figure}
+
+\subsection{Stage 3: use (placement)}
+Retrieved memory is presented in one of two ways.
+\begin{itemize}
+\item \textbf{Prompt placement.} The memory is placed in the user message, before the question. For notes and findings the wrapper is ``Here are some notes from my earlier work: \ldots{} Now the question: \ldots''. For RoT the paper's wording is used verbatim: ``You are given a template to solve the problem. Use the given steps if applicable otherwise use them to guide your reasoning and present the solution steps logically to solve this problem: \emph{[template]} Problem: \emph{[question]}''.
+\item \textbf{\think{} placement.} The memory is prefilled inside the assistant's thinking block, so that the model continues from it. For RoT+TI the paper's prefill is used verbatim (``I need to follow the given steps\ldots{} The template is. \emph{[template]} Strictly following the given steps for guidance, I will now solve the problem starting from the step 1. Using step 1''). For notes and findings, a \emph{bridge sentence} was added after the memory: ``That was my reasoning on other questions about this same figure. This question is different, so I can reuse those facts but must answer this question on its own. First,''.
+\end{itemize}
+
+\subsection{Evaluation protocol}
+Every condition is run with fixed random seeds (6 per condition in the single-image study, 4 in the multi-image study) and compared with the no-memory baseline on the same seeds, image, question and generation cap. Answers are scored with a strict parser that reads explicit final answers (\verb|\boxed{X}|, ``Answer: X'') and counts a run as correct only if it finished within the cap. Cost is reported both as generated tokens (comparable to RoT's ``output tokens'') and as total tokens (added input plus generated output), because long memories shift cost from output to input.
+
+% ==================================================================
+\section{Mathematical Formulations}
+\label{sec:math}
+
+\subsection{Setting and notation}
+Let $I$ be an image and $\mathcal{Q}_I=\{q_1,\dots,q_n\}$ a set of questions about it. A thinking VLM $f_\theta$ maps an input $x$ (image, text, and optionally a prefilled thinking prefix $h$) to a reasoning trace $\tau$ and an answer $a$:
+\begin{equation}
+(\tau, a) = f_\theta(I, x, h; s),
+\end{equation}
+where $s$ is the random seed. The trace $\tau=(t_1,\dots,t_{|\tau|})$ is a token sequence, and a sentence splitter turns it into sentences $\mathrm{sent}(\tau)=(u_1,\dots,u_m)$.
+
+\subsection{Cost and accuracy}
+For a target question $q^\ast$ with gold answer $a^\ast$ and an added memory text $m$ (empty for the baseline), the cost of one run is
+\begin{equation}
+C(q^\ast, m; s) = \underbrace{|m|}_{\text{added input}} + \underbrace{|\tau| + |a|}_{\text{generated}},
+\end{equation}
+with $|\cdot|$ the number of tokens under the model's tokenizer. Over seeds $S$, a condition is summarised by its median cost $\tilde C = \operatorname{median}_{s\in S} C(q^\ast,m;s)$ and accuracy
+\begin{equation}
+\mathrm{Acc} = \frac{1}{|S|}\sum_{s\in S} \mathbb{1}\big[\mathrm{fin}(s)\wedge \hat a(s)=a^\ast\big],
+\end{equation}
+where $\mathrm{fin}(s)$ indicates that the run finished within the generation cap $L_{\max}$ and $\hat a$ is the strictly parsed answer letter. The relative change in cost against no memory is $\Delta = \tilde C(m)/\tilde C(\varnothing)-1$. Because output tokens are typically priced $\rho$ times higher than input tokens ($\rho\approx2$--$5$, as noted in \cite{ahmed2026rot}), a price-weighted cost $C_\rho=|m|+\rho(|\tau|+|a|)$ is also discussed.
+
+\subsection{Memory construction}
+Given donor traces $\tau_1,\dots,\tau_k$ produced on warm-up questions, the memory is built only by \emph{selection}. A filter $\phi$ keeps a sentence $u$ if it passes all rules:
+\begin{equation}
+\begin{aligned}
+\phi(u)=\ &\mathbb{1}[\neg\textsc{Filler}(u)]\cdot\mathbb{1}[\neg\textsc{Hedge}(u)]\cdot\mathbb{1}[\neg\textsc{Setup}(u)]\\
+&\cdot\mathbb{1}[\neg\textsc{AnswerLetter}(u)]\cdot\mathbb{1}[\ell_{\min}\le|u|\le\ell_{\max}],
+\end{aligned}
+\end{equation}
+and a template is the ordered list of kept sentences of a trace after removing within-trace repeats:
+\begin{equation}
+T_j = \big(u \in \mathrm{sent}(\tau_j) : \phi(u)=1 \wedge \nexists\, u'\prec u \text{ in } T_j \text{ with } \mathrm{same}(u,u')\big).
+\end{equation}
+Short notes are $m_{\text{notes}}=\bigoplus_{j}(q_j \,\|\, a_j)$, the concatenation of each warm-up question with the model's own final answer.
+
+\subsection{Coverage}
+Let $\mathcal{S}$ be a set of reasoning steps for an image and $\mathrm{steps}(\cdot)$ map a question or a memory to the subset of steps it requires or contains. The coverage of memory $m$ for question $q$ is
+\begin{equation}
+\mathrm{cov}(m, q) = \frac{|\mathrm{steps}(m)\cap \mathrm{steps}(q)|}{|\mathrm{steps}(q)|}.
+\end{equation}
+H2 states that the cost reduction grows with coverage. Section~\ref{sec:results} also shows that the relevant reference is the set of steps the model \emph{actually reasons through}, which can exceed what the question logically needs.
+
+\subsection{Thought graph}
+Following RoT \cite{ahmed2026rot}, the graph is $G=(V,E,w)$ with one node per template step,
+\begin{equation}
+V=\{(j,i) : 1\le j\le k,\ 1\le i\le |T_j|\},
+\end{equation}
+sequential edges within each template,
+\begin{equation}
+E_{\text{seq}}=\{((j,i),(j,i+1))\}, \qquad w=1,
+\end{equation}
+and semantic edges between distinct nodes whose normalised similarity exceeds $\tau$:
+\begin{equation}
+\widetilde{\mathrm{sim}}(a,b)=\frac{\cos(\mathbf{u}_a,\mathbf{u}_b)+1}{2},
+\end{equation}
+\begin{equation}
+E_{\text{sem}}=\{(a,b),(b,a) : \widetilde{\mathrm{sim}}(a,b)\ge\tau \wedge g(a)=g(b)\}, \qquad w=\widetilde{\mathrm{sim}}(a,b),
+\end{equation}
+where $\mathbf{u}$ are $\ell_2$-normalised sentence embeddings and $\tau=0.85$ as in the paper. The extra condition $g(a)=g(b)$ is the grounding check (Adaptation~D).
+
+\subsection{Grounding key}
+The grounding key of a sentence $u$ is the set of normalised direction, change and number tokens it states:
+\begin{equation}
+g(u) = \big(\mathrm{tok}(u)\cap\mathcal{D}\big)\ \cup\ \mathrm{num}(u),
+\end{equation}
+\begin{equation}
+\begin{aligned}\mathcal{D}=\{&\text{right},\text{left},\text{up},\text{down},\text{cw},\text{ccw},\text{into},\text{out},\\&\text{inc},\text{dec},\text{attract},\text{repel},\pm x,\pm y,\pm z\},\end{aligned}
+\end{equation}
+after normalising synonyms (for example, ``rightward'' becomes right, ``decreasing'' becomes dec and ``counter\-clockwise'' becomes ccw) and excluding the phrase ``right-hand''. Two sentences are the same step iff
+\begin{equation}
+\mathrm{same}(a,b) \iff \widetilde{\mathrm{sim}}(a,b)\ge\tau \ \wedge\ g(a)=g(b).
+\end{equation}
+
+\subsection{Retrieval and traversal}
+For a query embedding $\mathbf{q}$, let $R_Q(v)=\cos(\mathbf{q},\mathbf{u}_v)$ and $R_S(v)=\mathbb{1}[v \text{ is step 1 of its template}]$. The start node is
+\begin{equation}
+v_0=\arg\max_{v\in V}\ \alpha R_Q(v)+(1-\alpha)R_S(v), \qquad \alpha=0.8.
+\end{equation}
+From the current node $v_t$, every unvisited neighbour $c\in N(v_t)$ (via sequential or semantic edges) is scored
+\begin{equation}
+R(c)=R_Q(c)+R_F(v_t,c), \qquad R_F(v_t,c)=\mathbb{1}[(v_t,c)\in E_{\text{seq}}],
+\end{equation}
+and the walk moves to $v_{t+1}=\arg\max_c R(c)$. It stops when
+\begin{equation}
+\max_c R(c)<\tau \ \ \vee\ \ |T|\ge l_{\max} \ \ \vee\ \ N(v_t)\setminus T=\varnothing, \qquad l_{\max}=8.
+\end{equation}
+The retrieved template $T=(v_0,v_1,\dots)$ is rendered as ``Step 1: \ldots{} Step 2: \ldots'', printing a node reached by a semantic hop only if it is not the same step as one already printed.
+
+\subsection{Placement}
+Prompt placement sets $x=\textsc{Wrap}(m, q^\ast)$ and $h=\varnothing$. \think{} placement sets $x=q^\ast$ and $h=m\,\|\,\beta$, where $\beta$ is the bridge sentence (or RoT's TI prefix around $m$), so generation continues inside the thinking block after the memory. In both cases only the generated part counts as output.
+
+% ==================================================================
+\section{Experimental Setup}
+\label{sec:setup}
+
+\subsection{Model and inference}
+The main model is \textbf{Qwen3-VL-8B-Thinking} \cite{bai2025qwen3vl}, loaded in bfloat16 with Hugging Face \texttt{transformers}, with \textbf{Qwen3-VL-4B-Thinking} used for a smaller-model replication. Generation uses sampling with the model's default generation configuration and a fixed seed per run (\texttt{torch.manual\_seed}). The generation cap is $L_{\max}=12{,}288$ tokens (16,384 in the earliest exploratory runs). Experiments ran on NVIDIA A100 GPUs in Google Colab, with results written to Google Drive after every run so that interrupted sessions resume without repetition. Sentence embeddings use \texttt{all-MiniLM-L6-v2} \cite{reimers2019sbert, wang2020minilm}; the RoT paper used \texttt{jina-embeddings-v2-small-en} \cite{gunther2023jina}, which was incompatible with the installed \texttt{transformers} version.
+
+\subsection{Data}
+\label{sec:setup-data}
+\paragraph{Single-image study.} An MMMU Physics validation item (electromagnetism, medium difficulty; \texttt{validation\_Physics\_2}) shows a bar magnet with its north pole on the right and a conducting loop being pulled away from that pole to the right. The original question asks for the direction of the force on the magnet and of the induced field at the loop's centre. Nine additional questions were written about the same figure so that their reasoning chains overlap (Table~\ref{tab:family}). The shared chain is: (1) the north pole is on the right; (2) field lines leave the north pole, so the field at the loop points right; (3) the loop moves away, so the flux through it decreases; (4) by Lenz's law the induced current opposes the decrease; (5) so the induced field points right. Force questions add attraction and Newton's third law.
+
+\begin{table}[H]
+\centering\small
+\caption{The ten-question family on the magnet image and the steps of the shared chain each needs.}
+\label{tab:family}
+\begin{tabularx}{\textwidth}{@{}l X l@{}}
+\toprule
+ID & Question (abbreviated) & Steps needed \\
+\midrule
+F0 & Original MMMU question: force on the magnet and field at the loop's centre & 1--5, attraction, third law \\
+F1 & Which end of the bar magnet is the north pole? & 1 \\
+F2 & Direction of the magnet's field at the loop & 1--2 \\
+F3 & Is the flux through the loop increasing or decreasing? & 1--3 \\
+F4 & Direction of the induced field at the loop's centre & 1--5 \\
+F5 & Direction of the induced current & 1--5, right-hand rule \\
+F6 & Direction of the magnetic force on the loop & 1--5, attraction \\
+F7 & Direction of the magnetic force on the magnet & 1--5, attraction, third law \\
+F8 & Variant: loop pushed toward the magnet & 1--5 (reversed change) \\
+F9 & Variant: magnet flipped & 1--5 (reversed poles) \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\paragraph{Multi-image study.} Images were taken from MMMU Physics validation by a fixed rule (multiple-choice, a single image, options in text, not the magnet), with no hand selection. One image (four current-carrying wires, \texttt{validation\_Physics\_1}) was excluded because none of the model's warm-up answers finished within the cap. Six new images remained: parallel wires (P3), light refraction (P4), an accelerating ball (P5), a tractor-trailer (P6), a planetary orbit (P7) and torque on a rod (P8). The magnet item (P2) was also run in this protocol with model-written warm-up questions and the original MMMU question as target. For each image, the model wrote three warm-up questions, answered each once (the donor traces), and the original MMMU question with its gold answer served as the test.
+
+\subsection{Conditions}
+\begin{itemize}
+\item \textbf{Baseline:} no memory.
+\item \textbf{Single-image study (6 seeds):} raw donor trace (from F4 or F6), extracted findings (several variants), graph-structured memories, an unrelated-image control, and a model-written template, each in the prompt and inside \think{}, with and without the bridge sentence; targets F7 (hardest) and F1 (easiest).
+\item \textbf{Multi-image study (4 seeds):} short notes, full traces, RoT (prompt) and RoT+TI (\think{}), plus a retrieval ablation on the orbit image.
+\end{itemize}
+
+\subsection{Metrics and scoring audit}
+Accuracy, median generated tokens and median total tokens (Section~\ref{sec:math}). To rule out scoring errors, all saved runs (291 at the time of the audit: 33 baseline, 174 single-image reuse, 84 multi-image) were re-scored with the strict parser and the finished-run requirement. No condition's accuracy changed.
+
+\subsection{Implementation}
+The implementation consists of self-contained, resumable notebook cells: a restore cell (model loading and a \texttt{gen\_img} function that builds the chat template, optionally prefills \think{}, generates and splits thinking from answer), cells for each study, a trace viewer, the RoT implementation with sixteen unit tests (edge construction, start-node selection, traversal, stopping, cleaning, verbatim prompts, grounding check), and the scoring audit. For submission these will be organised as a GitHub repository owned by the thesis account, following the required structure (\texttt{src/} for memory construction, retrieval, RoT and evaluation modules; \texttt{bin/} for run scripts; \texttt{lib/} for shared utilities; \texttt{docs/} for this document and result tables; \texttt{results/} for run logs).
+
+% ==================================================================
+\section{Initial Baseline Results}
+\label{sec:results}
+
+\subsection{Reasoning overlap on one image (RQ1)}
+Across the 33 baseline runs of the ten questions, the five-step shared chain (Section~\ref{sec:setup-data}) was detected in about 90\% of runs by keyword matching. Strikingly, even the easiest question, F1 (``which end is north''), was usually answered by walking through the entire chain: the model reasons about flux, Lenz's law and the induced field although only step~1 is needed. Baseline thinking for F1 took 7,214 tokens (median of 6 runs). This supports H1 and anticipates a central finding: the model's actual reasoning, not the question's logical need, determines what a memory must cover.
+
+\subsection{Memory format and placement (RQ2, RQ3)}
+Figure~\ref{fig:f7} summarises the hardest question, F7 (force on the magnet), whose baseline accuracy is only 2/6.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.93\textwidth]{figures/f7_formats.pdf}
+\caption{F7: generated tokens (median of 6 seeds) and accuracy for each memory format and placement. Every memory placed in the prompt recovers accuracy (5--6/6 versus 2/6); memory inside \think{} is unreliable.}
+\label{fig:f7}
+\end{figure}
+
+\paragraph{Coverage determines the saving.} Raw traces from two questions illustrate H2. The F4 trace covers steps 1--5 but not the force steps; in the prompt it reduced generated tokens from 5,977 to 4,320 with 3/6 correct. The F6 trace additionally covers attraction and the force on the loop; it reduced generated tokens to 1,861 with 6/6 correct. Counting input, however, the F6 trace (5,244 tokens) makes the total 7,105 (+19\%); with a price ratio $\rho=4$ its price-weighted cost is 47\% lower than the baseline.
+
+\paragraph{Prompt placement recovers accuracy in every format.} Extracted findings (220 tokens), a 99-token composition variant, a graph-ordered memory and a graph-traversal memory all achieved 5--6/6 in the prompt, against 2/6 without memory. Their generated-token medians (4,145--5,453) are statistically indistinguishable with six seeds; structure did not reduce cost further.
+
+\paragraph{\think{} placement is unreliable.} With the raw F6 trace inside \think{}, the model treated it as its own finished reasoning, copied its conclusion and answered the trace's question (the force on the \emph{loop}): 588 tokens, 1/6 correct. Cleaned findings without the conclusion still gave 2/6. Adding the bridge sentence reduced tokens (3,226 $\to$ 1,852) but accuracy stayed at 3--4/6, and even memory that explicitly stated the answer gave only 4/6 inside \think{}. Trace inspection showed that the failing runs read the figure correctly but concluded that the loop and magnet \emph{repel}, inverting the memory's ``attract''. The model appears to treat text inside its own thinking as a draft it may revise, and text in the prompt as given. H3 is not supported for this model.
+
+\paragraph{Easy question and answer leakage.} Table~\ref{tab:f1} shows F1. Because F1's answer appears in the memory, F1 measures retrieval rather than reasoning reuse and is reported as such. The raw F4 trace inside \think{} produced a bimodal outcome (three runs under 1,100 tokens, three over 8,000), with the long runs inheriting the donor's repeated self-checking. Most informative is the comparison between memories: the 229-token findings, which state the whole chain, halved the cost (3,782), while graph memories that gave only the needed step with its reason (10--47 tokens) did not reduce it at all (7,890--8,670). Given a bare claim, the model re-derives the full chain anyway.
+
+\begin{table}[H]
+\centering\small
+\caption{F1 (which end is north; baseline 6/6). Medians over 6 seeds.}
+\label{tab:f1}
+\begin{tabular}{@{}l l r r c@{}}
+\toprule
+Memory & Placement & Memory tokens & Generated tokens & Correct \\
+\midrule
+None & -- & 0 & 7,214 & 6/6 \\
+Raw F4 trace & prompt & 2,267 & 3,502 & 5/6 \\
+Raw F4 trace & \think{} & 2,267 & 4,738 (473--11,549) & 6/6 \\
+Extracted findings (whole chain) & prompt & 229 & 3,782 & 6/6 \\
+Extracted findings & \think{} & 229 & 6,981 & 5/6 \\
+Extracted findings + bridge & \think{} & 229 & 1,328 & 6/6 \\
+Graph-ordered (one sentence) & prompt & 10 & 8,670 & 6/6 \\
+Graph traversal (claim + reason) & prompt & 47 & 7,890 & 5/6 \\
+Graph traversal + bridge & \think{} & 47 & 3,362 & 6/6 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Unrelated-memory control.} Reasoning from an unrelated image (a gas-law question) did not help: in the prompt, F7 reached 3/6 at 5,591 tokens; inside \think{} the model often answered the unrelated question (1/6). Benefits therefore come from relevant content, not from the presence of any reasoning text.
+
+\subsection{Graph-structured memories on the single image}
+The first graph linked steps by ``which step was written immediately after which''. Because the model backtracks constantly, forward and backward transitions were almost equal among the strongest edges (216 versus 221), so these edges could not recover the order of reasoning; an order learned from first mentions recovered the physical chain instead. The second graph used explanatory edges from the model's own ``$X$, so $Y$'' sentences (11 edge types from 24 correct baseline runs). Manual validation showed that all seven edges seen at least twice were valid except one that confused the loop's induced north pole with the magnet's; that edge and all four single-occurrence edges (each containing wrong physics) were excluded by the one-way and minimum-count rules, so the traversal used only valid edges. Both graph memories recovered accuracy on F7 (5--6/6) but did not reduce cost beyond flat notes.
+
+\subsection{Generalisation to seven images}
+Table~\ref{tab:seven} and Figure~\ref{fig:seven} report the multi-image study.
+
+\begin{table}[H]
+\centering\footnotesize
+\caption{Seven MMMU Physics images: total tokens (median of 4 seeds; added input + generated), change against no memory, and correct answers out of 4. RoT+TI uses the corrected templates for P2 and P3 (identical templates elsewhere).}
+\label{tab:seven}
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}l r c r c r c r c r c@{}}
+\toprule
+& \multicolumn{2}{c}{No memory} & \multicolumn{2}{c}{Short notes} & \multicolumn{2}{c}{Full traces} & \multicolumn{2}{c}{RoT (prompt)} & \multicolumn{2}{c}{RoT+TI} \\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}\cmidrule(lr){6-7}\cmidrule(lr){8-9}\cmidrule(lr){10-11}
+Image & tokens & acc & $\Delta$ & acc & $\Delta$ & acc & $\Delta$ & acc & $\Delta$ & acc \\
+\midrule
+P2 magnet & 6,876 & 3/4 & $-36\%$ & 4/4 & $+68\%$ & 3/4 & $+10\%$ & 2/4 & $+19\%$ & 3/4 \\
+P3 parallel wires & 3,744 & 4/4 & $-16\%$ & 4/4 & $+73\%$ & 4/4 & $-24\%$ & 4/4 & $-23\%$ & 4/4 \\
+P4 light ray & 3,820 & 4/4 & $+98\%$ & 4/4 & $+43\%$ & 4/4 & $+7\%$ & 4/4 & $+63\%$ & 4/4 \\
+P5 accelerating ball & 393 & 4/4 & $+120\%$ & 4/4 & $+113\%$ & 4/4 & $+106\%$ & 4/4 & $+258\%$ & 4/4 \\
+P6 tractor-trailer & 1,519 & 4/4 & $+10\%$ & 4/4 & $+126\%$ & 4/4 & $+69\%$ & 4/4 & $+58\%$ & 4/4 \\
+P7 orbit & 8,730 & 1/4 & $-45\%$ & 4/4 & $-66\%$ & 4/4 & $+36\%$ & 0/4 & $+42\%$ & 0/4 \\
+P8 torque & 1,960 & 4/4 & $-19\%$ & 4/4 & $+15\%$ & 4/4 & $-26\%$ & 4/4 & $-46\%$ & 4/4 \\
+\midrule
+Total correct & & 24/28 & & \textbf{28/28} & & 27/28 & & 22/28 & & 23/28 \\
+Images with lower cost & & -- & & \textbf{4/7} & & 1/7 & & 2/7 & & 2/7 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.93\textwidth]{figures/seven_images.pdf}
+\caption{Change in total tokens against no memory per image; labels give the change and correct answers out of 4.}
+\label{fig:seven}
+\end{figure}
+
+Three observations hold. First, short notes never reduced accuracy and fixed both images where the model was failing (P2: 3/4 $\to$ 4/4; P7: 1/4 $\to$ 4/4). Second, the cost effect depends on difficulty: on images where the model writes many tokens unaided (P2, P7) notes saved 36--45\%, while on easy images (P5 takes 393 tokens unaided) reading any memory cost more than it saved. Third, full traces raised the total cost on six of seven images because of their input length.
+
+\subsection{Retrieval-of-Thought on images (RQ4)}
+\label{sec:res-rot}
+\paragraph{Graph statistics.} With three traces per image, the thought graphs were small (7--68 nodes) and sparsely connected: the mean semantic degree was 0.0--0.9, compared with about 3--4 in the RoT paper's graph. No walk hopped between traces; every retrieved template was a run of consecutive steps from a single trace.
+
+\paragraph{Embeddings do not distinguish directions.} Inspecting the within-trace de-duplication revealed that the embedding model treats sentences with opposite directions as near-identical (Table~\ref{tab:dedup}). In the first version of the RoT graph this deleted correct statements as ``repeats'' of earlier incorrect ones, and the magnet template retained wrong steps (``the field is to the left through the loop''). Raising the threshold to 0.90 did not help, since several opposite-direction pairs scored above it. The grounding check (Adaptation~D) resolved this; with it the magnet template contained only correct steps.
+
+\begin{table}[H]
+\centering\small
+\caption{Pairs judged ``the same step'' by embedding similarity alone (normalised similarity $\ge 0.85$), from the magnet and wire traces.}
+\label{tab:dedup}
+\begin{tabularx}{\textwidth}{@{}X X c@{}}
+\toprule
+Deleted sentence & Judged a repeat of & Sim. \\
+\midrule
+``\ldots the magnetic field direction is to the \textbf{right}'' & ``\ldots the field lines are going to the \textbf{left} (towards S)'' & 0.93 \\
+``At a point just to the right of N, the field lines are pointing to the \textbf{right}'' & ``\ldots the field lines are going to the \textbf{left} (towards S)'' & 0.90 \\
+``The flux is decreasing.'' & ``Determine the change in flux.'' & 0.89 \\
+``The induced current's magnetic field is to the right.'' & ``\ldots using the right-hand rule.'' & 0.93 \\
+``The thumb points to the left.'' (the wires answer) & ``The thumb points in the direction of force.'' & 0.90 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\paragraph{Results.} RoT achieved its largest savings when the retrieved trace contained a clean, complete method (P8 torque: $-46\%$ with RoT+TI and $-26\%$ in the prompt; P3 wires: $-23\%$/$-24\%$), but underperformed short notes overall (22--23/28 correct versus 28/28; lower cost on 2 of 7 images versus 4 of 7). On the magnet, the uncorrected template containing wrong steps gave 1/4 with RoT+TI (two runs exhausted the cap); with the corrected template accuracy returned to 3/4, equal to no memory. On P3, an earlier template that contained the final answer saved 46\%; once the answer fell outside the retrieved steps the saving was 23\%, showing how much of a saving can come from answer leakage.
+
+\paragraph{Retrieval ablation on the orbit image.} P7 asks which statement about an elliptical orbit is true; the correct option states that the Sun might be at point B, the only labelled point inside the ellipse on its major axis. The model's warm-up questions (leftmost, topmost and rightmost points) were only loosely related, but one donor trace stated that ``B is to the right of A, C is further right than B'', the key spatial fact. RoT's single-trace walk selected the ``topmost point'' trace and missed it. Table~\ref{tab:orbit} shows that giving RoT the cleaned steps of all three traces raised accuracy from 0/8 to 5/8, and every run that finished chose the correct answer.
+
+\begin{table}[H]
+\centering\small
+\caption{Orbit image (P7): retrieval ablation (4 seeds each).}
+\label{tab:orbit}
+\begin{tabular}{@{}l r r c@{}}
+\toprule
+Condition & Added input & Total tokens ($\Delta$) & Correct \\
+\midrule
+No memory & 0 & 8,730 & 1/4 \\
+Short notes (prompt) & 173 & 4,826 ($-45\%$) & 4/4 \\
+RoT, single trace (prompt) & 83 & 11,880 ($+36\%$) & 0/4 \\
+RoT+TI, single trace & 152 & 12,440 ($+42\%$) & 0/4 \\
+RoT, all three traces (prompt) & 157 & 12,340 ($+41\%$) & 2/4 \\
+RoT+TI, all three traces & 226 & 8,162 ($-7\%$) & 3/4 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Smaller model}
+On Qwen3-VL-4B-Thinking, findings in the prompt reduced F1 cost from 8,138 to 4,592 generated tokens with 6/6 correct, and raised F7 accuracy from 2/6 to 5/6 while increasing its tokens (6,040 $\to$ 7,118). The accuracy effect replicated across sizes; the token effect on the hard question did not. The 4B model failed to finish harder images within 8k--16k tokens, which motivated the move to 8B.
+
+% ==================================================================
+\section{Discussion}
+
+\subsection{Coverage is the deciding factor}
+Every study points to the same variable. Reused reasoning saves computation when it contains what the model would otherwise reason about: the F6 trace beat the F4 trace because it covered the force step; findings stating the whole chain halved F1's cost while a single correct sentence did not; short notes collected from all warm-up questions covered the orbit's key fact while RoT's single-trace template did not. Importantly, the reference set is the reasoning the model \emph{actually performs}, which can be much larger than what the question logically requires (F1). Coverage must also be weighed against difficulty: on questions the model already solves cheaply, any memory costs more to read than it saves.
+
+\subsection{Placement}
+Memory in the prompt was reliable across all formats; memory inside \think{} was not, even with a bridge sentence and even when it contained the answer. The RoT paper's own results show the same tension: on GPQA with Qwen3-8B \cite{rein2024gpqa}, prompt-level RoT raised accuracy from 53.97\% to 57.14\% with 19.4\% fewer output tokens, while RoT+TI cut output tokens by 68.2\% but lowered accuracy to 47.62\%; in its near-duplicate experiment, which is closest to the same-image setting, RoT+TI likewise traded accuracy for tokens on smaller models \cite{ahmed2026rot}. Our observation that the model revises helpful content inside \think{} complements findings that injected unhelpful thoughts are hard to recover from \cite{yang2025unhelpful}.
+
+\subsection{Why RoT underperforms on a model's own reasoning}
+The analysis separates three stages. \emph{Memory}: templates derived from a model's own reasoning can contain mistakes (the magnet), and RoT+TI's instruction to follow the steps strictly makes the model copy them. \emph{Retrieval}: general sentence embeddings ignore directions and numbers, and with few traces per image the graph is too sparse to combine facts spread across traces (the orbit); the paper itself reports that RoT improves as the template pool grows. \emph{Use}: even with the right facts, RoT's step-template format cost more than plain notes on the orbit. Each stage suggests a concrete improvement for Thesis~II.
+
+% ==================================================================
+\section{Scope and Limitations}
+\textbf{In scope (Thesis I):} same-image reasoning reuse for a thinking VLM; physics diagrams from MMMU; memory built only from the model's own verbatim reasoning; prompt and \think{} placement; RoT as the main baseline.
+
+\textbf{Limitations.}
+\begin{itemize}
+\item \textbf{Scale.} One image was studied in depth and six more in the generalisation study, with 4--6 seeds per condition. Differences of one or two correct answers are within run-to-run variation; the clearest effects (2/6 $\to$ 6/6, 1/4 $\to$ 4/4, 0/8 $\to$ 5/8) are larger than that, but formal confidence intervals require more images.
+\item \textbf{One model family.} All results use Qwen3-VL (8B, with a 4B replication). A second family with a prefillable thinking block (e.g.\ GLM-4.1V-Thinking \cite{glm2025v}, Kimi-VL-Thinking \cite{kimi2025vl}) is needed.
+\item \textbf{Warm-up questions.} In the multi-image study the model wrote its own warm-up questions, which were sometimes only loosely related to the target (P7). Memory quality is bounded by the questions that produce it.
+\item \textbf{Hand-designed steps.} The single-image findings and graph memories use step patterns written for the magnet image; the RoT implementation avoids this through embeddings and the grounding check.
+\item \textbf{Embedding model.} \texttt{all-MiniLM-L6-v2} replaced the paper's jina embeddings, which also contributes to the sparse graphs.
+\item \textbf{Cost accounting.} Total cost counts the target question only; the cost of generating donor traces is amortised over all questions asked about an image and is not included.
+\item \textbf{Answer leakage.} Same-image memory can contain a later question's answer (F1, and an early P3 template); such cases are labelled as retrieval cases and analysed separately.
+\end{itemize}
+
+% ==================================================================
+\section{Proposed Work and Thesis-I Plan}
+
+\subsection{Completed in Thesis I}
+\begin{itemize}
+\item Literature survey of reasoning reuse, efficient reasoning, VLM reasoning, multimodal memory, injected thinking and multi-question datasets.
+\item Single-image proof of concept: ten-question family, overlap measurement, five memory formats, two placements, bridge sentence, unrelated-memory control, 8B and 4B models.
+\item Two graph-structured memories with manual edge validation.
+\item Generalisation to seven MMMU Physics images with model-written warm-up questions.
+\item Faithful RoT implementation with unit tests, four documented adaptations, a grounding check, and a retrieval ablation.
+\item Scoring audit of all runs.
+\end{itemize}
+
+\subsection{Plan for Thesis II}
+\begin{enumerate}
+\item \textbf{Dataset.} Build a multi-question visual reasoning set: 30--50 diagram images (MMMU Physics and related sources), each with 5--8 questions whose reasoning overlaps, verified gold answers, and an annotated step list per question so that coverage can be measured. We-Math-style decomposition \cite{qiao2025wemath} and CharXiv-style multi-question structure \cite{wang2024charxiv} will inform the design.
+\item \textbf{Memory quality.} Generate warm-up questions systematically (e.g.\ covering the steps a model usually takes, not only what the target asks) and study selection-only cleaning of donor traces.
+\item \textbf{Retrieval.} Coverage-aware retrieval that gathers steps across traces; direction- and number-aware similarity; image-and-question-aware retrieval; and an upper-bound condition with curated templates.
+\item \textbf{Placement.} Test placements and bridges that preserve accuracy inside \think{}.
+\item \textbf{Generality.} At least one more model family; full statistical evaluation with confidence intervals; price-weighted cost and latency alongside tokens.
+\item \textbf{Paper.} Draft and submit a paper on same-image reasoning reuse for thinking VLMs.
+\end{enumerate}
+
+\subsection{Timeline}
+\begin{table}[H]
+\centering\small
+\begin{tabular}{@{}l l@{}}
+\toprule
+Period & Milestone \\
+\midrule
+Sep--Oct 2026 & Literature review; single-image study design and baselines \\
+Nov 2026 & Memory formats, placement, graph memories, seven-image study, RoT baseline \\
+Early Dec 2026 & Thesis I document, GitHub repository, presentation and poster \\
+Jan--Feb 2027 & Dataset construction; second model family \\
+Mar--Apr 2027 & Improved retrieval and placement; full evaluation and ablations \\
+May 2027 & Paper draft; Thesis II report and defence \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+% ==================================================================
+\section{Methods and Tools, Relevant Courses}
+\sloppy
+\textbf{Methods:} large reasoning models and thinking interventions; retrieval-augmented inference \cite{lewis2020rag}; graph construction and traversal; sentence embeddings; controlled experiments with fixed seeds; error analysis of reasoning traces.
+
+\textbf{Tools:} Python, PyTorch, Hugging Face \texttt{transformers} and \texttt{datasets}, \texttt{sentence-transformers}, scikit-learn, NumPy, Matplotlib, Google Colab (NVIDIA A100), Google Drive, Git and GitHub, \LaTeX.
+
+\textbf{Relevant courses:} Deep Learning; Research Methodology; Big Data Analytics; Speech Processing.
+
+\section*{Use of AI Tools}
+\addcontentsline{toc}{section}{Use of AI Tools}
+AI assistants were used to help write and debug experiment code, to summarise literature and to edit this document. All experiments were run by the author, all reported numbers come from the author's saved run logs, and all citations were checked against their sources.
+
+\bibliographystyle{ieeetr}
+\bibliography{sources}
+\end{document}
