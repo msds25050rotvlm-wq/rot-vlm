@@ -3,7 +3,7 @@
 **Reusing a model's own reasoning across questions about the same image**
 
 MS Data Science thesis (Thesis I), Information Technology University, Lahore.
-Student: Imaan Mufti (MSDS25050) · Supervisor: Dr. Ali Murtaza · External supervisor: Dr. Ali Anwar
+Student: Imaan Mufti (MSDS25050) · Supervisor: Dr. Ali Murtaza
 
 ---
 
