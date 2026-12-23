@@ -3,7 +3,7 @@
 **Reusing a thinking VLM's own reasoning: first on maths and physics images, now on medical images**
 
 MS Data Science thesis (Thesis I), Information Technology University, Lahore.
-Student: Imaan Mufti (MSDS25050) · Supervisors: Dr. Ali Murtaza (ITU), Dr. Ali Anwar (external)
+Student: Imaan Mufti (MSDS25050) · Supervisor: Dr. Ali Murtaza (ITU)
 
 ---
 
