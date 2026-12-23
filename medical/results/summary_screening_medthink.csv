@@ -1,0 +1,7 @@
+case,gold,pred,right,generated_tokens
+case10025,E,E,True,2690
+case10225,A,C,False,4338
+case10367,D,D,True,2491
+case10443,A,C,False,1073
+case10550,B,C,False,1362
+case10728,E,D,False,4503

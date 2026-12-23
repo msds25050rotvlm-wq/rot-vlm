@@ -1,0 +1,9 @@
+condition,runs,correct,answers_by_seed,generated_tokens_by_seed,median_generated,memory_tokens,median_total
+none,6,0,C C C C C D,3325 1344 1304 1620 1319 1201,1332,0,1332
+own_seed0,6,4,A D A B A A,2294 1199 3233 3870 1848 872,2071,178,2249
+gold_findings,6,4,A A A C A D,424 1397 1142 1315 1490 1137,1228,102,1330
+own_prompt,3,2,D A A,4500 1750 3168,3168,122,3290
+gold_prompt,3,3,A A A,1691 967 1212,1212,46,1258
+own_no_wedge,3,1,B A C,3308 1065 1529,1529,145,1674
+graph_F_findings,6,4,C A A D A A,1013 4481 3094 3375 2746 2483,2920,137,3057
+graph_F_noopt,3,3,A A A,3400 3296 6391,3400,163,3563

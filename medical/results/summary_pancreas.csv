@@ -1,0 +1,4 @@
+condition,runs,correct,answers_by_seed,generated_tokens_by_seed,median_generated,memory_tokens,median_total
+none,3,0,D D D,3763 3386 1604,3386,0,3386
+own_correct,3,0,D D D,3466 5191 2407,3466,156,3622
+gold_findings,3,0,D D A,7240 6031 2724,6031,133,6164
